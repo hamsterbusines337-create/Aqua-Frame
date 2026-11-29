@@ -45,6 +45,8 @@
 - [Windows Release 46026424249](https://github.com/hamsterbusines337-create/Aqua-Frame/actions/runs/46026424249), [проверка выбора JS 46028359295](https://github.com/hamsterbusines337-create/Aqua-Frame/actions/runs/46028359295) и [перетаскивание из Проводника 46029120840](https://github.com/hamsterbusines337-create/Aqua-Frame/actions/runs/46029120840). Проверены выбор обоих форматов через диалог, реальное перетаскивание `.js` на страницу Aqua Scripts, сохранение адреса менеджера, появление файлов в списке и запуск только на явно разрешённом тестовом сайте.
 - [Windows Performance Overhaul 46246821077](https://github.com/hamsterbusines337-create/Aqua-Frame/actions/runs/46246821077) и [проверка установщика и ZIP 46247048925](https://github.com/hamsterbusines337-create/Aqua-Frame/actions/runs/46247048925). Пройдены Release, заводской сброс, запуск из установщика и портативной версии и синтетический A/B. Результаты и данные о виртуальном GPU сохранены в [PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md).
 
+- [Windows Release 46262945978](https://github.com/hamsterbusines337-create/Aqua-Frame/actions/runs/46262945978), коммит `0494cf6`. На чистом Windows-профиле подтверждена автоматическая установка официального Tampermonkey 5.5.1 из Chrome Web Store при первом запуске. Политика привязана к Aqua Frame. Пакет расширения загружается Chromium и отсутствует в установщике Aqua Frame.
+
 ## Следующие этапы
 
 - Доработать визуальное соответствие. Панель инструментов, меню и страницы настроек и расширений требуют доработки и сравнения.
