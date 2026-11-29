@@ -55,12 +55,14 @@ static ProcessSnapshot SampleBrowserProcesses() {
 }
 
 bool CollectBrowserProcesses(std::function<void(ProcessSnapshot)> callback) {
-    return CefPostTask(TID_FILE_USER_VISIBLE, base::BindOnce([callback = std::move(callback)]() mutable {
-        auto snapshot = SampleBrowserProcesses();
-        CefPostTask(TID_UI, base::BindOnce([callback = std::move(callback), snapshot = std::move(snapshot)]() mutable {
-            callback(std::move(snapshot));
-        }));
-    }));
+    return CefPostTask(TID_FILE_USER_VISIBLE,
+        base::BindOnce([](std::function<void(ProcessSnapshot)> complete) {
+            auto snapshot = SampleBrowserProcesses();
+            CefPostTask(TID_UI, base::BindOnce(
+                [](std::function<void(ProcessSnapshot)> done, ProcessSnapshot result) {
+                    done(std::move(result));
+                }, std::move(complete), std::move(snapshot)));
+        }, std::move(callback)));
 }
 
 double BrowserCpuPercent(const ProcessSnapshot& before, const ProcessSnapshot& after) {

@@ -882,7 +882,7 @@ void Window::BeginNavigationTiming(uint64_t request, CefRefPtr<CefBrowserHost> h
     timing_run_ = new ScriptRun(host, std::move(url), MonitorRefreshRate(hwnd_),
         [this, owner, request](std::optional<NavigationTiming> result) {
             // Return to the UI loop before replacing the active observer or opening a dialog.
-            CefPostTask(TID_UI, base::BindOnce([this, owner, request, result]() {
+            std::function<void()> show = [this, owner, request, result]() {
                 if (owner.expired() || exiting_ || request != timing_request_) return;
                 timing_run_ = nullptr;
                 if (timing_tab_ != selected_) return;
@@ -895,7 +895,8 @@ void Window::BeginNavigationTiming(uint64_t request, CefRefPtr<CefBrowserHost> h
                         ShowNavigationTiming(*result, after);
                 });
                 if (!posted) ShowNavigationTiming(*result, {});
-            }));
+            };
+            CefPostTask(TID_UI, base::BindOnce([](std::function<void()> task) { task(); }, std::move(show)));
         });
     timing_run_->Start();
 }
