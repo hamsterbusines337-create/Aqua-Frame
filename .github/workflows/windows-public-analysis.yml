@@ -1,0 +1,45 @@
+name: Aqua Frame public analysis pages
+on:
+  push:
+    branches: [codex/aqua-screenshot]
+    paths: ['.github/workflows/windows-public-analysis.yml', 'diagnostics/public-analysis.ps1']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  check:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Load before and after on one desktop
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $deadline = [DateTime]::UtcNow.AddMinutes(8)
+          do {
+              $count = gh api repos/$env:GITHUB_REPOSITORY/actions/runs/46246821077/artifacts --jq '[.artifacts[] | select(.name == "AquaFrame-Runtime-x64")] | length'
+              if ($count -eq '1') { break }
+              Start-Sleep -Seconds 10
+          } while ([DateTime]::UtcNow -lt $deadline)
+          if ($count -ne '1') { throw 'Candidate runtime did not become available.' }
+          foreach ($binary in @{ Run = 46026424249; Path = 'baseline' }, @{ Run = 46246821077; Path = 'runtime' }) {
+              gh run download $binary.Run --repo $env:GITHUB_REPOSITORY --name AquaFrame-Runtime-x64 --dir $binary.Path
+              if ($LASTEXITCODE -ne 0) { throw 'Failed to download runtime.' }
+              icacls $binary.Path /grant '*S-1-15-2-2:(OI)(CI)(RX)'
+              if ($LASTEXITCODE -ne 0) { throw 'Failed to set sandbox ACLs.' }
+          }
+      - name: Collect reports for public, idle analysis pages
+        shell: pwsh
+        run: pwsh -STA -NoProfile -File ./diagnostics/public-analysis.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: Aqua-Public-Analysis
+          path: |
+            analysis-*.png
+            analysis-results.json
+          if-no-files-found: ignore
