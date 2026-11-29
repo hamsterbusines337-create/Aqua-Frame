@@ -25,6 +25,7 @@ struct NavigationTiming {
     int skipped_raf_estimate = -1;
     int intervals = 0;
     int long_animation_frames = -1;
+    unsigned display_hz = 0;
 };
 
 class ScriptRun final : public CefDevToolsMessageObserver {
@@ -46,7 +47,7 @@ private:
     CefRefPtr<CefBrowserHost> host_;
     CefRefPtr<CefRegistration> registration_;
     std::string url_;
-    const std::vector<Script> scripts_;
+    std::vector<Script> scripts_;
     TimingCallback timing_;
     unsigned display_hz_ = 0;
     Stage stage_ = Stage::frame_tree;

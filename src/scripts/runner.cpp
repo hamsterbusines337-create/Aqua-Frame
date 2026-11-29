@@ -33,6 +33,7 @@ void ScriptRun::Cancel() {
     timing_ = nullptr;
     registration_ = nullptr;
     host_ = nullptr;
+    scripts_.clear();
 }
 
 void ScriptRun::Send(const char* method, CefRefPtr<CefDictionaryValue> parameters) {
@@ -89,15 +90,16 @@ void ScriptRun::OnDevToolsMethodResult(CefRefPtr<CefBrowser>, int message_id,
             ReadNumber(timing, "inputP95Ms"), timing->GetInt("inputSamples"),
             timing->HasKey("skippedRafEstimate") ? timing->GetInt("skippedRafEstimate") : -1,
             timing->GetInt("intervals"), timing->HasKey("longAnimationFrames") ?
-                timing->GetInt("longAnimationFrames") : -1});
+                timing->GetInt("longAnimationFrames") : -1, display_hz_});
     } else {
         Finish();
     }
 }
 
 void ScriptRun::Finish(std::optional<NavigationTiming> timing) {
-    stage_ = Stage::finished;
-    if (auto callback = std::exchange(timing_, nullptr)) callback(timing);
+    auto callback = std::exchange(timing_, nullptr);
+    Cancel();
+    if (callback) callback(timing);
 }
 
 void ScriptRun::Evaluate(int context) {
