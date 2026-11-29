@@ -19,9 +19,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run watch 45967702416 --repo "${{ github.repository }}" --interval 12 --exit-status
-          if ($LASTEXITCODE -ne 0) { throw 'The Windows build failed.' }
-          gh run download 45967702416 --repo "${{ github.repository }}" --name AquaFrame-Runtime-x64 --dir runtime
+          $deadline = [DateTime]::UtcNow.AddMinutes(8)
+          do {
+            $count = gh api repos/$env:GITHUB_REPOSITORY/actions/runs/46246397911/artifacts --jq '[.artifacts[] | select(.name == "AquaFrame-Runtime-x64")] | length'
+            if ($count -eq '1') { break }
+            Start-Sleep -Seconds 10
+          } while ([DateTime]::UtcNow -lt $deadline)
+          if ($count -ne '1') { throw 'Candidate runtime did not become available.' }
+          gh run download 46246397911 --repo "${{ github.repository }}" --name AquaFrame-Runtime-x64 --dir runtime
           if ($LASTEXITCODE -ne 0) { throw 'Could not download runtime.' }
           icacls runtime /grant '*S-1-15-2-2:(OI)(CI)(RX)'
           if ($LASTEXITCODE -ne 0) { throw 'Could not set sandbox ACLs.' }

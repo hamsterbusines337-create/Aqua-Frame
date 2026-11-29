@@ -51,7 +51,8 @@ try {
     $report = [AquaWindowUi]::DialogText($dialog)
     Write-Host $report
     if ($report -notmatch 'P95: [0-9]+[.,][0-9]+' -or $report -notmatch 'P99: [0-9]+[.,][0-9]+' -or
-        $report -notmatch '120 FPS' -or $report -notmatch '>50 [^:]+: [1-9][0-9]*' -or
+        $report -notmatch '144 FPS' -or $report -notmatch 'интервалов rAF' -or
+        $report -notmatch 'Event Timing|Ввод до следующей отрисовки' -or $report -notmatch '>50 [^:]+: [1-9][0-9]*' -or
         $report -notmatch 'Длительность замера: 5[.,]') {
         throw 'The report did not expose measured frame statistics and detected long frames.'
     }
