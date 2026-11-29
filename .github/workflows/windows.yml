@@ -5,6 +5,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      verify_tampermonkey:
+        description: Verify first-launch installation from the Chrome Web Store
+        type: boolean
+        default: false
       performance_baseline:
         description: Optional successful Windows run ID to benchmark against this build
         type: string
@@ -32,7 +36,9 @@ jobs:
         run: ctest --test-dir build -C Release --output-on-failure
       - name: Smoke test browser process and renderer
         shell: pwsh
-        run: ./tests/smoke.ps1
+        env:
+          AQUA_VERIFY_TAMPERMONKEY: ${{ inputs.verify_tampermonkey }}
+        run: ./tests/smoke.ps1 -VerifyTampermonkey:($env:AQUA_VERIFY_TAMPERMONKEY -eq 'true')
       - name: Assemble portable files and installer
         shell: pwsh
         run: ./scripts/package.ps1

@@ -1,3 +1,4 @@
+param([switch]$VerifyTampermonkey)
 $ErrorActionPreference = 'Stop'
 Add-Type @'
 using System;
@@ -72,6 +73,23 @@ try {
         $manager = [BrowserWindows]::FindExtensionsWindow($process.Id)
     } while ($manager -eq $zero -and (Get-Date) -lt $deadline)
     if ($manager -eq $zero) { throw 'The Aqua Frame extension manager window did not appear.' }
+    if ($VerifyTampermonkey) {
+        $id = 'dhdgffkkebhmkfjojejmpbldmpobfkfo'
+        $profile = Join-Path $env:LOCALAPPDATA 'Aqua Frame/User Data'
+        $deadline = (Get-Date).AddSeconds(105)
+        do {
+            $manifests = @(Get-ChildItem -Path (Join-Path $profile "Default/Extensions/$id/*/manifest.json"),
+                (Join-Path $profile "Extensions/$id/*/manifest.json") -ErrorAction SilentlyContinue)
+            if ($manifests) { break }
+            Start-Sleep -Seconds 1
+        } while ((Get-Date) -lt $deadline)
+        if (!$manifests) { throw 'The official Tampermonkey package did not install on the first launch.' }
+        $manifest = Get-Content -LiteralPath $manifests[0].FullName -Raw | ConvertFrom-Json
+        if ($manifest.manifest_version -ne 3 -or !$manifest.version) {
+            throw 'The official extension package does not contain a valid version 3 manifest.'
+        }
+        Write-Host "The official Tampermonkey extension $id installed at version $($manifest.version)."
+    }
     if (![BrowserWindows]::PostMessage($main, 0x0010, $zero, $zero)) {
         throw 'Unable to send a close request to Aqua Frame.'
     }

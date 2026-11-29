@@ -5,6 +5,7 @@
 #include "include/cef_command_line.h"
 #include "include/cef_sandbox_win.h"
 #include "../chromium/pages.h"
+#include "../extensions/defaults.h"
 #include "../ui/window.h"
 #include "../profiles/profile.h"
 #include "../reset/restart.h"
@@ -93,6 +94,7 @@ CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance, LPWSTR, int show,
     app->SetProfile(root);
     CefSettings settings;
     settings.command_line_args_disabled = true;
+    aqua::ConfigureDefaultExtensions(settings);
     CefString(&settings.root_cache_path) = root.wstring();
     CefString(&settings.cache_path) = root.wstring();
     CefString(&settings.log_file) = (root / L"cef.log").wstring();
