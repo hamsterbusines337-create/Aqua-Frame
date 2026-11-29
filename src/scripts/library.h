@@ -7,6 +7,7 @@
 #include <vector>
 
 namespace aqua {
+inline constexpr size_t script_size_limit = 16 * 1024 * 1024;
 struct ScriptProgram;
 
 struct Script {

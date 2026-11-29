@@ -160,8 +160,8 @@ for (const type of ['dragenter', 'dragover', 'drop']) {
             return;
         }
         const file = files[0];
-        if (file.size > 512 * 1024) {
-            status.textContent = 'Файл превышает лимит 512 КиБ.';
+        if (file.size > scriptSizeLimit) {
+            status.textContent = 'Файл превышает лимит 16 МиБ.';
             return;
         }
         try {
@@ -230,7 +230,7 @@ public:
             }
             page = RenderSettings(preferences, *scripts);
         } else if (drop_script) {
-            page = script_drop_js;
+            page = "const scriptSizeLimit = " + std::to_string(script_size_limit) + ";\n" + script_drop_js;
         } else if (url == "aqua://welcome/") {
             page = welcome;
         } else if (url == "aqua://library/history" || url == "aqua://library/bookmarks" ||

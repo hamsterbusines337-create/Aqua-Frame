@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(AquaFrame VERSION 1.0.0 LANGUAGES C CXX)
+project(AquaFrame VERSION 1.0.1 LANGUAGES C CXX)
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Aqua Frame requires Windows x64 and MSVC.")
 endif()

@@ -1276,7 +1276,7 @@ void Window::QueueDroppedScript(uint64_t id, const CefString& name, const CefStr
     const auto* tab = Find(id);
     if (exiting_ || dropped_script_ || script_prompt_open_ || !tab || id != selected_ ||
         tab->private_tab || tab->closing || tab->url != L"aqua://settings/#scripts" ||
-        name.length() > 255 || source.length() > 512 * 1024) return;
+        name.length() > 255 || source.length() > script_size_limit) return;
     dropped_script_.emplace(DroppedScript{id, name.ToWString(), source.ToString()});
     if (!PostMessageW(hwnd_, process_script_drop, 0, 0)) dropped_script_.reset();
 }
@@ -1496,7 +1496,7 @@ void Window::Menu() {
     if (action == 11) ShowLibrary(L"downloads");
     if (action == 12) ToggleFullscreen();
     if (action == 13) MeasureNavigation();
-    if (action == 4) MessageBoxW(hwnd_, L"Aqua Frame 1.0.0\nAqua Deep Ocean\nBeyond the ordinary.",
+    if (action == 4) MessageBoxW(hwnd_, L"Aqua Frame 1.0.1\nAqua Deep Ocean\nBeyond the ordinary.",
                                  L"Aqua Frame", MB_OK | MB_ICONINFORMATION);
 }
 

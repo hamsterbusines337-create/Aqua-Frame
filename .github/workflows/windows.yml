@@ -34,6 +34,20 @@ jobs:
       - name: Verify factory reset on a disposable profile
         shell: pwsh
         run: ctest --test-dir build -C Release --output-on-failure
+      - name: Seed profile with the previous release
+        if: inputs.verify_tampermonkey
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 46246821077 --repo $env:GITHUB_REPOSITORY --name AquaFrame-Runtime-x64 --dir previous
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the previous release.' }
+          icacls previous /grant '*S-1-15-2-2:(OI)(CI)(RX)'
+          if ($LASTEXITCODE -ne 0) { throw 'Could not set sandbox ACLs for the previous release.' }
+          ./tests/smoke.ps1 -RuntimePath previous
+          $key = 'HKCU:\SOFTWARE\Policies\AquaFrame'
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name ExtensionSettings -PropertyType String -Value '{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":{"installation_mode":"allowed"}}' -Force | Out-Null
       - name: Smoke test browser process and renderer
         shell: pwsh
         env:

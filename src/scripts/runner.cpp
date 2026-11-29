@@ -49,6 +49,11 @@ void ScriptRun::Send(const char* method, CefRefPtr<CefDictionaryValue> parameter
 void ScriptRun::OnDevToolsMethodResult(CefRefPtr<CefBrowser>, int message_id,
                                       bool success, const void* result, size_t result_size) {
     if (stage_ == Stage::finished || message_id != request_) return;
+    if (stage_ == Stage::execute && !timing_) {
+        if (success && next_script_ < scripts_.size()) Evaluate(script_context_);
+        else Finish();
+        return;
+    }
     if (!success || !result || !result_size || result_size > 1024 * 1024) {
         Finish();
         return;
@@ -74,8 +79,8 @@ void ScriptRun::OnDevToolsMethodResult(CefRefPtr<CefBrowser>, int message_id,
         return;
     }
     if (stage_ == Stage::world) {
-        const int context = data->GetInt("executionContextId");
-        if (context > 0) Evaluate(context);
+        script_context_ = data->GetInt("executionContextId");
+        if (script_context_ > 0) Evaluate(script_context_);
         else Finish();
         return;
     }
@@ -188,7 +193,8 @@ return new Promise(resolve => {
     timeout = setTimeout(finish, 5000);
 });
 )JS";
-    for (const auto& script : scripts_) {
+    if (!timing_ && next_script_ < scripts_.size()) {
+        const auto& script = scripts_[next_script_++];
         // The source is serialized as data. Script syntax cannot alter the URL
         // check, which also guards against a navigation during world creation.
         source += "if(location.href===page){try{(0,eval)(" + JsString(script.Source()) +

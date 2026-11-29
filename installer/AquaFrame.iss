@@ -1,7 +1,7 @@
 [Setup]
 AppId=AquaFrame.Browser
 AppName=Aqua Frame
-AppVersion=1.0.0
+AppVersion=1.0.1
 DefaultDirName={localappdata}\Programs\Aqua Frame
 DefaultGroupName=Aqua Frame
 PrivilegesRequired=lowest

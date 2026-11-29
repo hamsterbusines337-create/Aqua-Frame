@@ -23,9 +23,8 @@ struct ScriptProgram {
 const std::string& Script::Source() const { return program->source; }
 
 namespace {
-constexpr size_t max_script = 512 * 1024;
 constexpr size_t max_scripts = 16;
-constexpr size_t max_archive = 64 * 1024 * 1024;
+constexpr size_t max_archive = 128 * 1024 * 1024;
 
 std::string ReadBounded(const std::filesystem::path& file, size_t limit) {
     const auto attributes = GetFileAttributesW(file.c_str());
@@ -168,7 +167,7 @@ std::string WebOrigin(std::string_view url) {
 static ScriptImportError PrepareProgram(ScriptProgram& program) {
     const auto& source = program.source;
     using Error = ScriptImportError;
-    if (source.size() > max_script) return Error::size;
+    if (source.size() > script_size_limit) return Error::size;
     if (!ValidEncoding(source)) return Error::encoding;
     auto error = Error::metadata;
     const auto valid = ReadMetadata(source, [&](std::string_view key, std::string_view value) {
@@ -213,7 +212,7 @@ const wchar_t* ScriptImportErrorText(ScriptImportError error) {
     switch (error) {
     case ScriptImportError::capacity: return L"В библиотеке уже 16 скриптов. Удалите один перед импортом.";
     case ScriptImportError::file: return L"Выберите существующий локальный файл .js или .user.js.";
-    case ScriptImportError::size: return L"Файл превышает лимит 512 КиБ.";
+    case ScriptImportError::size: return L"Файл превышает лимит 16 МиБ.";
     case ScriptImportError::encoding: return L"Файл пустой или сохранён в другой кодировке. Нужен JavaScript в UTF-8.";
     case ScriptImportError::metadata: return L"Заголовок UserScript или шаблоны адресов имеют неподдерживаемый формат.";
     case ScriptImportError::grants: return L"Скрипт запрашивает GM API или @unwrap. Aqua Scripts поддерживает @grant none.";
@@ -276,9 +275,9 @@ ScriptImportError ScriptLibrary::PrepareFile(const std::filesystem::path& path, 
     std::error_code error;
     const auto size = std::filesystem::file_size(path, error);
     if (error) return Error::file;
-    if (size > max_script) return Error::size;
+    if (size > script_size_limit) return Error::size;
     if (!size) return Error::encoding;
-    auto source = ReadBounded(path, max_script);
+    auto source = ReadBounded(path, script_size_limit);
     if (source.empty()) return Error::file;
     return PrepareSource(name, std::move(source), std::move(origin), item);
 }

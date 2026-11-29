@@ -237,7 +237,7 @@ std::string RenderSettings(const Preferences& settings, const std::vector<Script
 <p>Обновление устанавливается вручную. Здесь публикуются проверенные сборки Windows.</p>
 <a class="button" href="https://github.com/hamsterbusines337-create/Aqua-Frame/actions/workflows/windows.yml">Открыть список сборок</a>
 </div></section><section id="about"><h2>О браузере</h2><div class="card">
-<h3>Aqua Frame 1.0.0</h3><p>Beyond the ordinary.</p><p>CEF )HTML";
+<h3>Aqua Frame 1.0.1</h3><p>Beyond the ordinary.</p><p>CEF )HTML";
     html += CEF_VERSION;
     html += "</p></div></section></main></html>";
     return html;

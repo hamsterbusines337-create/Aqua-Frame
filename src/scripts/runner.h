@@ -52,6 +52,8 @@ private:
     unsigned display_hz_ = 0;
     Stage stage_ = Stage::frame_tree;
     int request_ = 0;
+    int script_context_ = 0;
+    size_t next_script_ = 0;
 
     IMPLEMENT_REFCOUNTING(ScriptRun);
 };

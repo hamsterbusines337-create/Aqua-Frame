@@ -1,4 +1,5 @@
 #include "drop.h"
+#include "library.h"
 #include "include/cef_frame.h"
 #include "include/cef_process_message.h"
 
@@ -14,7 +15,7 @@ public:
             arguments.size() != 2 || !arguments[0]->IsString() || !arguments[1]->IsString()) return false;
         const auto name = arguments[0]->GetStringValue();
         const auto source = arguments[1]->GetStringValue();
-        if (name.length() > 255 || source.length() > 512 * 1024) return false;
+        if (name.length() > 255 || source.length() > script_size_limit) return false;
         auto message = CefProcessMessage::Create(script_drop_message);
         auto values = message->GetArgumentList();
         values->SetString(0, name);

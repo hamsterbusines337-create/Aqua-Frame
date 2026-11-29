@@ -80,6 +80,41 @@ private:
     IMPLEMENT_REFCOUNTING(OpenScripts);
 };
 
+class OpenTampermonkey final : public CefButtonDelegate {
+public:
+    explicit OpenTampermonkey(CefRefPtr<CefBrowserView> view) : view_(view) {}
+    void OnThemeChanged(CefRefPtr<CefView> view) override { view->SetBackgroundColor(aqua_toolbar); }
+    void OnButtonPressed(CefRefPtr<CefButton>) override {
+        auto browser = view_->GetBrowser();
+        if (!browser) return;
+        auto frame = browser->GetMainFrame();
+        if (!frame || !frame->GetURL().ToString().starts_with(extensions_url)) return;
+        frame->ExecuteJavaScript(R"JS((async () => {
+            if (location.protocol !== 'chrome:' || location.hostname !== 'extensions') return;
+            const id = 'dhdgffkkebhmkfjojejmpbldmpobfkfo';
+            const openDetails = async () => {
+                const list = await chrome.developerPrivate.getExtensionsInfo({
+                    includeDisabled: true, includeTerminated: true
+                });
+                if (!list.some(extension => extension.id === id)) return false;
+                location.assign('/?id=' + id);
+                return true;
+            };
+            try {
+                if (await openDetails()) return;
+                await chrome.developerPrivate.autoUpdate();
+                if (await openDetails()) return;
+                alert('Tampermonkey пока не появился. Проверьте доступ к Chrome Web Store и нажмите Tampermonkey ещё раз.');
+            } catch {
+                alert('Chromium не смог проверить установку Tampermonkey. Закройте окно расширений и откройте его снова.');
+            }
+        })();)JS", extensions_url, 0);
+    }
+private:
+    CefRefPtr<CefBrowserView> view_;
+    IMPLEMENT_REFCOUNTING(OpenTampermonkey);
+};
+
 class ManagerWindow final : public CefWindowDelegate {
 public:
     ManagerWindow(CefRefPtr<CefBrowserView> view, std::function<void()> open_scripts)
@@ -123,6 +158,13 @@ public:
         scripts->SetBackgroundColor(aqua_toolbar);
         scripts->SetFontList("Segoe UI, 13px");
         toolbar->AddChildView(scripts);
+
+        auto tampermonkey = CefLabelButton::CreateLabelButton(new OpenTampermonkey(view_), L"Tampermonkey");
+        tampermonkey->SetMinimumSize(CefSize(0, 42));
+        tampermonkey->SetEnabledTextColors(aqua_accent);
+        tampermonkey->SetBackgroundColor(aqua_toolbar);
+        tampermonkey->SetFontList("Segoe UI, 13px");
+        toolbar->AddChildView(tampermonkey);
 
         window->AddChildView(toolbar);
         window->AddChildView(view_);

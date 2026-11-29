@@ -1,4 +1,4 @@
-param([switch]$VerifyTampermonkey)
+param([switch]$VerifyTampermonkey, [string]$RuntimePath)
 $ErrorActionPreference = 'Stop'
 Add-Type @'
 using System;
@@ -42,7 +42,7 @@ public static class BrowserWindows {
 }
 '@
 $root = Split-Path -Parent $PSScriptRoot
-$runtime = Join-Path $root 'build/Release'
+$runtime = if ($RuntimePath) { (Resolve-Path -LiteralPath $RuntimePath).Path } else { Join-Path $root 'build/Release' }
 $process = Start-Process (Join-Path $runtime 'AquaFrame.exe') -WorkingDirectory $runtime -PassThru
 try {
     $deadline = (Get-Date).AddSeconds(45)
@@ -89,6 +89,28 @@ try {
             throw 'The official extension package does not contain a valid version 3 manifest.'
         }
         Write-Host "The official Tampermonkey extension $id installed at version $($manifest.version)."
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+        $rootElement = [Windows.Automation.AutomationElement]::FromHandle($manager)
+        $document = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [Windows.Automation.ControlType]::Document)
+        $name = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::NameProperty, 'Tampermonkey')
+        $scope = [Windows.Automation.TreeScope]::Descendants
+        $deadline = (Get-Date).AddSeconds(20)
+        do {
+            $pages = $rootElement.FindAll($scope, $document)
+            $card = $null
+            foreach ($page in $pages) {
+                $card = $page.FindFirst($scope, $name)
+                if ($card) { break }
+            }
+            if ($card) { break }
+            Start-Sleep -Milliseconds 500
+        } while ((Get-Date) -lt $deadline)
+        if (!$card) { throw 'No Tampermonkey card was found in the Chromium extensions document.' }
+        Write-Host 'Tampermonkey is visible in the extension manager document.'
+
     }
     if (![BrowserWindows]::PostMessage($main, 0x0010, $zero, $zero)) {
         throw 'Unable to send a close request to Aqua Frame.'
