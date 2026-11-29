@@ -186,6 +186,11 @@ $plain = Join-Path $env:RUNNER_TEMP 'aqua-plain-fixture.js'
 window.aquaIsolatedFixture = 'private';
 document.documentElement.dataset.aquaFixture = 'ran';
 '@ | Set-Content -LiteralPath $script -Encoding utf8
+$padding = "`n/*" + ('x' * (12MB)) + "*/`n"
+foreach ($path in $script,$plain) {
+    Add-Content -LiteralPath $path -Value $padding -Encoding utf8
+    if ((Get-Item -LiteralPath $path).Length -lt 12MB) { throw 'Large fixture was not generated.' }
+}
 $env:AQUA_SCRIPT_PROBE = Join-Path $env:RUNNER_TEMP 'aqua-scope-probe.log'
 $server = Start-Process python -ArgumentList @('diagnostics/scripts-fixture.py', $port) -PassThru
 $exe = Join-Path $PWD 'runtime/AquaFrame.exe'
@@ -236,7 +241,18 @@ try {
     if ($observed -notmatch 'other:none:undefined:none' -or $observed -match 'other:ran') {
         throw 'The script ran on another origin.'
     }
-    Write-Host 'Imported JS and user.js files, verified isolated execution on the approved origin, and rejected another origin.'
+    [void][AquaScriptUi]::PostMessage($window, 0x0010, $zero, $zero)
+    if (!$process.WaitForExit(15000) -or $process.ExitCode -ne 0) { throw 'Browser failed to close before restart.' }
+    $process = Start-Process $exe -WorkingDirectory (Split-Path $exe) -PassThru
+    $window = Window-For 'AquaFrame.Main' 'Aqua Frame' 30
+    if ($window -eq $zero) { throw 'Aqua Frame did not reopen.' }
+    Open-Address $window ($site + '?probe=restarted#board')
+    Start-Sleep -Seconds 4
+    if ((Get-Content $env:AQUA_SCRIPT_PROBE -Raw) -notmatch 'restarted:ran:undefined:ran') {
+        throw 'The large scripts did not run after restart.'
+    }
+    Write-Host 'Imported and persisted two 12 MiB scripts through the picker and Explorer drop. Verified isolation and origin restrictions.'
+
 } finally {
     if ($process -and !$process.HasExited) {
         $window = Window-For 'AquaFrame.Main' 'Aqua Frame' 1
