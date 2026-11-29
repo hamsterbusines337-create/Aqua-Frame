@@ -44,12 +44,16 @@ Windows Server 2022, AMD EPYC 9V74, виртуальный адаптер Micros
 | Chess.com, наблюдение пользователя | 12 FPS | Нет сопоставимого замера на его ПК |
 | Lichess, наблюдение пользователя | 53 FPS | Нет сопоставимого замера на его ПК |
 | Chess.com /analysis, неподвижная страница с первым диалогом на runner | 64,0 rAF/с | 64,0 rAF/с |
+| Chess.com /analysis, тест движений мышью после закрытия диалога | 64,0 rAF/с | 64,0 rAF/с |
+| Chess.com /analysis, P99 теста движений мышью | 15,63 мс | 15,62 мс |
 
-В среде Linux Chess.com вернул HTTP 403, Lichess — HTTP 200. На отдельном Windows Runner Chess.com вернул HTTP 200 и отобразил страницу анализа, Lichess вернул HTTP 403. Замер Chess.com в покое не показывает плавность перетаскивания фигур на физическом компьютере. [Проверка публичных страниц](https://github.com/hamsterbusines337-create/Aqua-Frame/actions/runs/46246942045)
+В среде Linux Chess.com вернул HTTP 403, Lichess — HTTP 200. На отдельном Windows Runner Chess.com вернул HTTP 200 и отобразил страницу анализа, Lichess вернул HTTP 403. Замер Chess.com в покое не показывает плавность перетаскивания фигур на физическом компьютере. В отдельном прогоне после закрытия диалога тест отправлял одинаковые движения мышью для перетаскивания пешки обратно на исходную клетку. Измерение Event Timing в новой версии получило одно событие длительностью 16 мс. Этой выборки недостаточно для оценки преимущества по вводу. [Проверка публичных страниц в покое](https://github.com/hamsterbusines337-create/Aqua-Frame/actions/runs/46246942045) · [Прогон с движениями мышью](https://github.com/hamsterbusines337-create/Aqua-Frame/actions/runs/46247502276)
 
 ## Проверки Release
 
 MSVC Release, Chromium renderer, менеджер расширений и полный сброс на тестовом профиле прошли автоматическую проверку. На отдельном Windows Runner проверены SHA-256, установка Inno Setup, распаковка портативного ZIP и запуск Chromium renderer в обоих вариантах. [Сборка и сброс](https://github.com/hamsterbusines337-create/Aqua-Frame/actions/runs/46246821077) · [Проверка установщика и ZIP](https://github.com/hamsterbusines337-create/Aqua-Frame/actions/runs/46247048925)
+
+Проверены F11 из адресной строки и страницы, полноэкранный режим веб-элемента, история, закладки, изоляция cookies инкогнито и ленивое восстановление. Первый тест перетаскивания файла не начал перенос из-за порядка окон тестового Проводника и браузера. После корректировки порядка окон повторный тест той же сборки подтвердил импорт через диалог и реальное перетаскивание, видимый список и изолированное выполнение на разрешённом origin. [Проверка интерфейса](https://github.com/hamsterbusines337-create/Aqua-Frame/actions/runs/46246867722) · [Проверка Aqua Scripts](https://github.com/hamsterbusines337-create/Aqua-Frame/actions/runs/46247502277)
 
 ## Синтетический A/B
 
