@@ -29,6 +29,7 @@ constexpr UINT navigation_timing_ready = WM_APP + 5;
 constexpr UINT confirm_site_permission = WM_APP + 6;
 constexpr UINT download_action = WM_APP + 7;
 constexpr UINT process_script_drop = WM_APP + 8;
+constexpr UINT apply_resize = WM_APP + 9;
 constexpr UINT_PTR history_timer = 1;
 constexpr UINT_PTR warm_restore_timer = 2;
 constexpr size_t library_limit = 128;
@@ -188,7 +189,14 @@ LRESULT Window::Message(UINT msg, WPARAM w, LPARAM l) {
         }
         return 0;
     case WM_SIZE:
-        if (w != SIZE_MINIMIZED) Layout();
+        if (w != SIZE_MINIMIZED && !resize_pending_) {
+            resize_pending_ = PostMessageW(hwnd_, apply_resize, 0, 0) != FALSE;
+            if (!resize_pending_) Layout();
+        }
+        return 0;
+    case WM_EXITSIZEMOVE:
+    case apply_resize:
+        if (std::exchange(resize_pending_, false) && !exiting_ && !IsIconic(hwnd_)) Layout();
         return 0;
     case WM_GETMINMAXINFO: {
         auto* info = reinterpret_cast<MINMAXINFO*>(l);
@@ -849,7 +857,7 @@ void Window::MeasureNavigation() {
     timing_tab_ = selected_;
     const auto request = ++timing_request_;
     performance_before_ = SampleBrowserProcesses();
-    timing_run_ = new ScriptRun(browser->GetHost(), std::move(url),
+    timing_run_ = new ScriptRun(browser->GetHost(), std::move(url), MonitorRefreshRate(hwnd_),
         [this, request](std::optional<NavigationTiming> result) {
             timing_result_ = std::move(result);
             PostMessageW(hwnd_, navigation_timing_ready, request, 0);
@@ -882,10 +890,22 @@ void Window::ShowNavigationTiming(uint64_t request) {
                    timing->page_fps, timing->page_frame_ms);
         report += data;
         swprintf_s(data, L"Длительность замера: %.1f с · Интервалов: %d\n"
-            L"P95: %.2f мс · P99: %.2f мс\nИнтервалы дольше бюджета 120 FPS (+0,5 мс): %.1f%%\n",
+            L"P95: %.2f мс · P99: %.2f мс\nИнтервалы дольше бюджета 144 FPS (+0,5 мс): %.1f%%\n",
             timing->sample_ms / 1000.0, timing->intervals, timing->p95_frame_ms, timing->p99_frame_ms,
-            timing->over_120_percent);
+            timing->over_144_percent);
         report += data;
+        if (timing->skipped_raf_estimate >= 0) {
+            swprintf_s(data, L"Оценка пропущенных интервалов rAF по частоте монитора: %d\n",
+                       timing->skipped_raf_estimate);
+            report += data;
+        }
+        if (timing->input_samples > 0) {
+            swprintf_s(data, L"Ввод до следующей отрисовки: P95 %.0f мс (событий ≥16 мс: %d)\n",
+                       timing->input_p95_ms, timing->input_samples);
+            report += data;
+        } else {
+            report += L"Нет событий ввода, измеренных Event Timing (порог 16 мс).\n";
+        }
         if (timing->long_animation_frames >= 0) {
             swprintf_s(data, L"Долгие кадры по данным Chromium (>50 мс): %d\n",
                        timing->long_animation_frames);
@@ -1284,12 +1304,8 @@ void Window::RefreshScriptSettings() {
 }
 
 std::vector<Script> Window::ScriptsFor(std::string_view url) const {
-    std::vector<Script> result;
-    if (exiting_) return result;
-    for (const auto& script : scripts_.Items()) {
-        if (RunsOn(script, url)) result.push_back(script);
-    }
-    return result;
+    if (exiting_) return {};
+    return SelectScripts(scripts_.Items(), url);
 }
 
 void Window::QueueSettingsAction(uint64_t tab, SettingsAction action) {
@@ -1299,7 +1315,8 @@ void Window::QueueSettingsAction(uint64_t tab, SettingsAction action) {
 void Window::ApplyZoom(const CefRefPtr<CefBrowser>& browser, std::wstring_view url) {
     const bool local = url.starts_with(L"aqua://");
     const auto zoom = local ? 0 : std::log(preferences_.zoom / 100.0) / std::log(1.2);
-    browser->GetHost()->SetZoomLevel(zoom);
+    const auto host = browser->GetHost();
+    if (std::abs(host->GetZoomLevel() - zoom) > 0.0001) host->SetZoomLevel(zoom);
 }
 
 void Window::SaveSession() {

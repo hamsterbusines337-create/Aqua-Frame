@@ -35,6 +35,13 @@ add_library(AquaFrame SHARED
   src/ui/window.cpp
   src/chromium/pages.cpp)
 SET_LIBRARY_TARGET_PROPERTIES(AquaFrame)
+include(CheckIPOSupported)
+check_ipo_supported(RESULT AQUA_IPO_SUPPORTED OUTPUT AQUA_IPO_ERROR LANGUAGES CXX)
+if(AQUA_IPO_SUPPORTED)
+  set_property(TARGET AquaFrame PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+else()
+  message(STATUS "Aqua Frame Release IPO unavailable: ${AQUA_IPO_ERROR}")
+endif()
 target_compile_features(AquaFrame PRIVATE cxx_std_20)
 target_compile_definitions(AquaFrame PRIVATE UNICODE _UNICODE NOMINMAX)
 target_compile_options(AquaFrame PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)

@@ -151,6 +151,7 @@ private:
     uint64_t dragged_tab_ = 0;
     POINT drag_start_{};
     bool tab_reordered_ = false;
+    bool resize_pending_ = false;
     uint64_t timing_tab_ = 0;
     uint64_t timing_request_ = 0;
     CefRefPtr<ScriptRun> timing_run_;
