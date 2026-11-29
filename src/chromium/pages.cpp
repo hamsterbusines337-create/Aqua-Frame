@@ -7,6 +7,7 @@
 #include "include/wrapper/cef_byte_read_handler.h"
 
 #include <algorithm>
+#include <memory>
 #include <mutex>
 
 namespace aqua {
@@ -96,11 +97,50 @@ a{color:#7dd3fc}
 <a href="aqua://newtab/">Открыть главную страницу</a>
 </main></html>)HTML";
 
-std::mutex page_mutex;
-Preferences page_preferences;
-std::vector<Script> page_scripts;
-std::vector<PageEntry> page_history, page_bookmarks;
-std::vector<DownloadEntry> page_downloads;
+std::string RenderHomeTemplate(SearchEngine engine, Theme theme, bool animations) {
+    std::string page = home;
+    if (!animations) page.insert(page.find("</style>"), ".shortcut{transition:none!important;transform:none!important}");
+    if (theme == Theme::contrast) {
+        const auto style_end = page.find("</style>");
+        page.insert(style_end,
+            ":root{background:#07101c;color:#fff}"
+            "body{background:#07101c}.waves{display:none}"
+            "form,nav a .shortcut{background:#12243a;border-color:#6687a7}");
+    }
+    const std::string_view endpoint = "https://www.google.com/search";
+    const auto at = page.find(endpoint);
+    if (at != std::string::npos) page.replace(at, endpoint.size(), SearchEndpoint(engine));
+    if (engine != SearchEngine::google) {
+        constexpr std::string_view label = "Поиск в Google";
+        auto match = page.find(label);
+        while (match != std::string::npos) {
+            const auto replacement = "Поиск · " + std::string(SearchName(engine));
+            page.replace(match, label.size(), replacement);
+            match = page.find(label, match + replacement.size());
+        }
+        const auto badge = page.find(">G</span>");
+        if (badge != std::string::npos)
+            page[badge + 1] = SearchName(engine).front();
+    }
+    return page;
+}
+
+struct PageState {
+    std::mutex mutex;
+    Preferences preferences;
+    std::shared_ptr<const std::string> home_template = std::make_shared<const std::string>(home);
+    std::shared_ptr<const std::vector<Script>> scripts = std::make_shared<const std::vector<Script>>();
+    std::shared_ptr<const std::vector<PageEntry>> history = std::make_shared<const std::vector<PageEntry>>();
+    std::shared_ptr<const std::vector<PageEntry>> bookmarks = history;
+    std::shared_ptr<const std::vector<DownloadEntry>> downloads =
+        std::make_shared<const std::vector<DownloadEntry>>();
+};
+
+PageState& State() {
+    static PageState state;
+    return state;
+}
+
 constexpr auto script_drop_js = R"JS(
 const filesInDrag = event => event.dataTransfer?.types.includes('Files');
 const onScriptsPage = () => location.hash === '#scripts';
@@ -141,8 +181,8 @@ for (const type of ['dragenter', 'dragover', 'drop']) {
 
 class PageBytes final : public CefBaseRefCounted {
 public:
-    explicit PageBytes(std::string value) : text(std::move(value)) {}
-    const std::string text;
+    explicit PageBytes(std::shared_ptr<const std::string> value) : text(std::move(value)) {}
+    const std::shared_ptr<const std::string> text;
 private:
     IMPLEMENT_REFCOUNTING(PageBytes);
 };
@@ -155,49 +195,25 @@ public:
         if (request->GetMethod() != "GET") return nullptr;
 
         const auto url = request->GetURL().ToString();
+        auto& state = State();
         std::string page;
+        std::shared_ptr<const std::string> bytes;
         const bool settings_page = url == "aqua://settings/" || url.starts_with("aqua://settings/#");
         const bool drop_script = url == "aqua://settings/script-drop.js";
         if (url == "aqua://newtab/") {
-            SearchEngine engine;
-            Theme theme;
-            bool animations;
-            std::vector<PageEntry> recent;
+            std::shared_ptr<const std::vector<PageEntry>> recent;
             {
-                const std::scoped_lock lock(page_mutex);
-                engine = page_preferences.search;
-                theme = page_preferences.theme;
-                animations = page_preferences.animations;
-                if (!private_session_)
-                    recent.assign(page_history.begin(), page_history.begin() + std::min(size_t{4}, page_history.size()));
+                const std::scoped_lock lock(state.mutex);
+                bytes = state.home_template;
+                if (!private_session_) recent = state.history;
             }
-            page = home;
-            if (!animations) page.insert(page.find("</style>"), ".shortcut{transition:none!important;transform:none!important}");
-            if (theme == Theme::contrast) {
-                const auto style_end = page.find("</style>");
-                page.insert(style_end,
-                    ":root{background:#07101c;color:#fff}"
-                    "body{background:#07101c}.waves{display:none}"
-                    "form,nav a .shortcut{background:#12243a;border-color:#6687a7}");
-            }
-            const std::string_view endpoint = "https://www.google.com/search";
-            const auto at = page.find(endpoint);
-            if (at != std::string::npos) page.replace(at, endpoint.size(), SearchEndpoint(engine));
-            if (engine != SearchEngine::google) {
-                constexpr std::string_view label = "Поиск в Google";
-                auto match = page.find(label);
-                while (match != std::string::npos) {
-                    const auto replacement = "Поиск · " + std::string(SearchName(engine));
-                    page.replace(match, label.size(), replacement);
-                    match = page.find(label, match + replacement.size());
-                }
-                const auto badge = page.find(">G</span>");
-                if (badge != std::string::npos)
-                    page[badge + 1] = SearchName(engine).front();
-            }
-            if (!recent.empty()) {
+            if (recent && !recent->empty()) {
+                page = *bytes;
+                bytes.reset();
                 std::string list = "<section class=\"recent\"><h2>Недавно посещённые</h2><ul>";
-                for (const auto& entry : recent) {
+                const auto end = recent->begin() + std::min(size_t{4}, recent->size());
+                for (auto it = recent->begin(); it != end; ++it) {
+                    const auto& entry = *it;
                     const auto href = HtmlEscape(CefString(entry.url).ToString());
                     list += "<li><a href=\"" + href + "\">" +
                         HtmlEscape(CefString(entry.title.empty() ? entry.url : entry.title).ToString()) + "</a></li>";
@@ -205,16 +221,29 @@ public:
                 page.insert(page.find("</main>"), list + "</ul></section>");
             }
         } else if (settings_page) {
-            const std::scoped_lock lock(page_mutex);
-            page = RenderSettings(page_preferences, page_scripts);
+            Preferences preferences;
+            std::shared_ptr<const std::vector<Script>> scripts;
+            {
+                const std::scoped_lock lock(state.mutex);
+                preferences = state.preferences;
+                scripts = state.scripts;
+            }
+            page = RenderSettings(preferences, *scripts);
         } else if (drop_script) {
             page = script_drop_js;
         } else if (url == "aqua://welcome/") {
             page = welcome;
         } else if (url == "aqua://library/history" || url == "aqua://library/bookmarks" ||
                    url == "aqua://library/downloads") {
-            const std::scoped_lock lock(page_mutex);
-            page = RenderLibrary(page_history, page_bookmarks, page_downloads, url);
+            decltype(state.history) history, bookmarks;
+            decltype(state.downloads) downloads;
+            {
+                const std::scoped_lock lock(state.mutex);
+                history = state.history;
+                bookmarks = state.bookmarks;
+                downloads = state.downloads;
+            }
+            page = RenderLibrary(*history, *bookmarks, *downloads, url);
         } else {
             return nullptr;
         }
@@ -228,9 +257,10 @@ public:
             {"X-Content-Type-Options", "nosniff"},
             {"Referrer-Policy", "no-referrer"},
             {"Content-Security-Policy", policy}};
-        CefRefPtr<PageBytes> storage = new PageBytes(std::move(page));
+        if (!bytes) bytes = std::make_shared<const std::string>(std::move(page));
+        CefRefPtr<PageBytes> storage = new PageBytes(std::move(bytes));
         auto reader = new CefByteReadHandler(
-            reinterpret_cast<const unsigned char*>(storage->text.data()), storage->text.size(), storage);
+            reinterpret_cast<const unsigned char*>(storage->text->data()), storage->text->size(), storage);
         return new CefStreamResourceHandler(200, "OK", drop_script ? "text/javascript" : "text/html", headers,
                                             CefStreamReader::CreateForHandler(reader));
     }
@@ -256,39 +286,50 @@ bool RegisterAquaPages(CefRefPtr<CefRequestContext> context) {
 }
 
 void UpdateAquaPageSettings(const Preferences& settings) {
-    const std::scoped_lock lock(page_mutex);
-    page_preferences.search = settings.search;
-    page_preferences.startup_page = settings.startup_page;
-    page_preferences.theme = settings.theme;
-    page_preferences.limit_restored_tabs = settings.limit_restored_tabs;
-    page_preferences.warm_restored_tab = settings.warm_restored_tab;
-    page_preferences.allow_tab_unload = settings.allow_tab_unload;
-    page_preferences.prefer_high_performance_gpu = settings.prefer_high_performance_gpu;
-    page_preferences.restore_session = settings.restore_session;
-    page_preferences.zoom = settings.zoom;
-    page_preferences.animations = settings.animations;
-    page_preferences.https_only = settings.https_only;
+    auto& state = State();
+    auto next_home = std::make_shared<const std::string>(
+        RenderHomeTemplate(settings.search, settings.theme, settings.animations));
+    const std::scoped_lock lock(state.mutex);
+    state.home_template.swap(next_home);
+    state.preferences.search = settings.search;
+    state.preferences.startup_page = settings.startup_page;
+    state.preferences.theme = settings.theme;
+    state.preferences.limit_restored_tabs = settings.limit_restored_tabs;
+    state.preferences.warm_restored_tab = settings.warm_restored_tab;
+    state.preferences.allow_tab_unload = settings.allow_tab_unload;
+    state.preferences.prefer_high_performance_gpu = settings.prefer_high_performance_gpu;
+    state.preferences.restore_session = settings.restore_session;
+    state.preferences.zoom = settings.zoom;
+    state.preferences.animations = settings.animations;
+    state.preferences.https_only = settings.https_only;
 }
 void UpdateAquaHistory(const std::vector<PageEntry>& history) {
-    auto snapshot = history;
-    const std::scoped_lock lock(page_mutex);
-    page_history.swap(snapshot);
+    auto& state = State();
+    auto snapshot = std::make_shared<const std::vector<PageEntry>>(history);
+    const std::scoped_lock lock(state.mutex);
+    state.history.swap(snapshot);
 }
 void UpdateAquaBookmarks(const std::vector<PageEntry>& bookmarks) {
-    auto snapshot = bookmarks;
-    const std::scoped_lock lock(page_mutex);
-    page_bookmarks.swap(snapshot);
+    auto& state = State();
+    auto snapshot = std::make_shared<const std::vector<PageEntry>>(bookmarks);
+    const std::scoped_lock lock(state.mutex);
+    state.bookmarks.swap(snapshot);
 }
 void UpdateAquaDownloads(const std::vector<DownloadEntry>& downloads) {
-    auto snapshot = downloads;
-    const std::scoped_lock lock(page_mutex);
-    page_downloads.swap(snapshot);
+    auto& state = State();
+    auto snapshot = std::make_shared<const std::vector<DownloadEntry>>(downloads);
+    const std::scoped_lock lock(state.mutex);
+    state.downloads.swap(snapshot);
 }
 void UpdateAquaScriptList(const std::vector<Script>& scripts) {
-    const std::scoped_lock lock(page_mutex);
-    page_scripts.clear();
+    auto& state = State();
+    std::vector<Script> descriptions;
+    descriptions.reserve(scripts.size());
     for (const auto& script : scripts)
-        page_scripts.push_back({script.id, script.name, script.origin, {}, script.enabled});
+        descriptions.push_back({script.id, script.name, script.origin, {}, script.enabled});
+    auto snapshot = std::make_shared<const std::vector<Script>>(std::move(descriptions));
+    const std::scoped_lock lock(state.mutex);
+    state.scripts.swap(snapshot);
 }
 
 }

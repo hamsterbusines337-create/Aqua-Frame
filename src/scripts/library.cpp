@@ -9,6 +9,19 @@
 #include <windows.h>
 
 namespace aqua {
+struct ScriptFilter {
+    std::string pattern;
+    bool match_pattern;
+};
+
+struct ScriptProgram {
+    std::string source;
+    std::vector<ScriptFilter> includes;
+    std::vector<ScriptFilter> excludes;
+};
+
+const std::string& Script::Source() const { return program->source; }
+
 namespace {
 constexpr size_t max_script = 512 * 1024;
 constexpr size_t max_scripts = 16;
@@ -94,7 +107,7 @@ bool Glob(std::string_view pattern, std::string_view value) {
     return p == pattern.size();
 }
 
-bool PatternMatches(std::string_view pattern, std::string_view url, bool extension_match) {
+bool PatternMatches(std::string_view pattern, std::string_view url, std::string_view host, bool extension_match) {
     if (pattern == "<all_urls>") return true;
     if (!extension_match) return Glob(pattern, url);
     const auto marker = pattern.find("://");
@@ -106,9 +119,6 @@ bool PatternMatches(std::string_view pattern, std::string_view url, bool extensi
     const auto slash = pattern.find('/', host_start);
     if (slash == std::string_view::npos) return false;
     auto host_pattern = pattern.substr(host_start, slash - host_start);
-    CefURLParts parts;
-    if (!CefParseURL(std::string(url), parts)) return false;
-    const auto host = CefString(&parts.host).ToString();
     if (host_pattern.starts_with("*.")) {
         host_pattern.remove_prefix(2);
         if (host != host_pattern &&
@@ -140,9 +150,7 @@ bool WriteFileAtomically(const std::filesystem::path& file, const std::string& c
 }
 }
 
-std::string WebOrigin(std::string_view url) {
-    CefURLParts parts;
-    if (!CefParseURL(std::string(url), parts)) return {};
+static std::string OriginOf(const CefURLParts& parts) {
     const auto scheme = CefString(&parts.scheme).ToString();
     if (scheme != "https" && scheme != "http") return {};
     if (CefString(&parts.host).empty() || !CefString(&parts.username).empty() ||
@@ -152,7 +160,13 @@ std::string WebOrigin(std::string_view url) {
     return origin;
 }
 
-static ScriptImportError ValidateScript(const std::string& source) {
+std::string WebOrigin(std::string_view url) {
+    CefURLParts parts;
+    return CefParseURL(std::string(url), parts) ? OriginOf(parts) : std::string{};
+}
+
+static ScriptImportError PrepareProgram(ScriptProgram& program) {
+    const auto& source = program.source;
     using Error = ScriptImportError;
     if (source.size() > max_script) return Error::size;
     if (!ValidEncoding(source)) return Error::encoding;
@@ -164,11 +178,16 @@ static ScriptImportError ValidateScript(const std::string& source) {
                 error = Error::execution_time;
                 return false;
             }
-            if (key == "@include" || key == "@exclude")
-                return !value.empty() && value.size() <= 512 && !value.starts_with('/');
+            if (key == "@include" || key == "@exclude") {
+                if (value.empty() || value.size() > 512 || value.starts_with('/')) return false;
+                auto& filters = key == "@include" ? program.includes : program.excludes;
+                filters.push_back({std::string(value), false});
+            }
             if (key == "@match" || key == "@exclude-match") {
+                if (value.size() > 512) return false;
+                auto& filters = key == "@match" ? program.includes : program.excludes;
+                filters.push_back({std::string(value), true});
                 if (value == "<all_urls>") return true;
-                if (value.empty() || value.size() > 512) return false;
                 const auto marker = value.find("://");
                 if (marker == std::string_view::npos) return false;
                 const auto scheme = value.substr(0, marker);
@@ -184,10 +203,6 @@ static ScriptImportError ValidateScript(const std::string& source) {
             return true;
     });
     return valid ? Error::none : error;
-}
-
-bool IsSupportedScript(const std::string& source) {
-    return ValidateScript(source) == ScriptImportError::none;
 }
 
 bool IsJavaScriptFilename(std::wstring_view name) {
@@ -208,21 +223,25 @@ const wchar_t* ScriptImportErrorText(ScriptImportError error) {
     }
 }
 
-bool RunsOn(const Script& script, std::string_view url) {
-    if (!script.enabled || script.origin != WebOrigin(url)) return false;
-    bool has_include = false;
-    bool included = false;
-    bool excluded = false;
-    const bool valid = ReadMetadata(script.source, [&](std::string_view key, std::string_view value) {
-        if (key == "@match" || key == "@include") {
-            has_include = true;
-            included = included || PatternMatches(value, url, key == "@match");
-        } else if (key == "@exclude" || key == "@exclude-match") {
-            excluded = excluded || PatternMatches(value, url, key == "@exclude-match");
-        }
-        return true;
-    });
-    return valid && !excluded && (!has_include || included);
+std::vector<Script> SelectScripts(const std::vector<Script>& scripts, std::string_view url) {
+    if (scripts.empty()) return {};
+    CefURLParts parts;
+    if (!CefParseURL(std::string(url), parts)) return {};
+    const auto origin = OriginOf(parts);
+    if (origin.empty()) return {};
+    const auto host = CefString(&parts.host).ToString();
+    const auto matches = [&](const ScriptFilter& filter) {
+        return PatternMatches(filter.pattern, url, host, filter.match_pattern);
+    };
+    std::vector<Script> result;
+    for (const auto& script : scripts) {
+        if (!script.enabled || script.origin != origin) continue;
+        const auto& program = *script.program;
+        if ((!program.includes.empty() && !std::ranges::any_of(program.includes, matches)) ||
+            std::ranges::any_of(program.excludes, matches)) continue;
+        result.push_back(script);
+    }
+    return result;
 }
 
 void ScriptLibrary::Load(const std::filesystem::path& profile) {
@@ -237,11 +256,15 @@ void ScriptLibrary::Load(const std::filesystem::path& profile) {
         const auto entry = list->GetDictionary(i);
         if (!entry) continue;
         Script script{entry->GetString("id").ToString(), entry->GetString("name").ToString(),
-                      entry->GetString("origin").ToString(), entry->GetString("source").ToString(),
+                      entry->GetString("origin").ToString(), {},
                       entry->GetBool("enabled")};
-        if (ValidId(script.id) && !script.name.empty() && script.name.size() <= 1024 &&
-            !script.origin.empty() && script.origin == WebOrigin(script.origin) &&
-            IsSupportedScript(script.source)) items_.push_back(std::move(script));
+        if (!ValidId(script.id) || script.name.empty() || script.name.size() > 1024 ||
+            script.origin.empty() || script.origin != WebOrigin(script.origin)) continue;
+        auto program = std::make_shared<ScriptProgram>();
+        program->source = entry->GetString("source").ToString();
+        if (PrepareProgram(*program) != ScriptImportError::none) continue;
+        script.program = std::move(program);
+        items_.push_back(std::move(script));
     }
 }
 
@@ -267,14 +290,16 @@ ScriptImportError ScriptLibrary::PrepareSource(std::wstring_view name, std::stri
     if (origin.empty() || origin != WebOrigin(origin)) return Error::storage;
     if (name.size() > 255 || name.find_first_of(L"/\\:") != std::wstring_view::npos ||
         !IsJavaScriptFilename(name)) return Error::file;
-    const auto validation = ValidateScript(source);
+    auto program = std::make_shared<ScriptProgram>();
+    program->source = std::move(source);
+    const auto validation = PrepareProgram(*program);
     if (validation != Error::none) return validation;
     GUID guid{};
     wchar_t id[40]{};
     if (FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(guid, id, static_cast<int>(std::size(id))))
         return Error::storage;
     item = {CefString(id).ToString().substr(1, 36), CefString(std::wstring(name)).ToString(),
-            std::move(origin), std::move(source), true};
+            std::move(origin), std::move(program), true};
     return Error::none;
 }
 
@@ -286,7 +311,7 @@ bool ScriptLibrary::Save(std::vector<Script> next) {
         entry->SetString("id", script.id);
         entry->SetString("name", script.name);
         entry->SetString("origin", script.origin);
-        entry->SetString("source", script.source);
+        entry->SetString("source", script.Source());
         entry->SetBool("enabled", script.enabled);
         list->SetDictionary(list->GetSize(), entry);
     }

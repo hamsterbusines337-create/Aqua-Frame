@@ -1,7 +1,10 @@
 #include "processes.h"
+#include "include/base/cef_callback.h"
+#include "include/wrapper/cef_closure_task.h"
 
 #include <algorithm>
 #include <unordered_set>
+#include <utility>
 #include <windows.h>
 #include <psapi.h>
 #include <tlhelp32.h>
@@ -13,7 +16,7 @@ uint64_t Ticks(const FILETIME& time) {
 }
 }
 
-ProcessSnapshot SampleBrowserProcesses() {
+static ProcessSnapshot SampleBrowserProcesses() {
     ProcessSnapshot sample;
     FILETIME idle{}, kernel{}, user{};
     if (GetSystemTimes(&idle, &kernel, &user)) sample.system_cpu = Ticks(kernel) + Ticks(user);
@@ -49,6 +52,17 @@ ProcessSnapshot SampleBrowserProcesses() {
         CloseHandle(process);
     }
     return sample;
+}
+
+bool CollectBrowserProcesses(std::function<void(ProcessSnapshot)> callback) {
+    return CefPostTask(TID_FILE_USER_VISIBLE,
+        base::BindOnce([](std::function<void(ProcessSnapshot)> complete) {
+            auto snapshot = SampleBrowserProcesses();
+            CefPostTask(TID_UI, base::BindOnce(
+                [](std::function<void(ProcessSnapshot)> done, ProcessSnapshot result) {
+                    done(std::move(result));
+                }, std::move(complete), std::move(snapshot)));
+        }, std::move(callback)));
 }
 
 double BrowserCpuPercent(const ProcessSnapshot& before, const ProcessSnapshot& after) {

@@ -4,8 +4,14 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      performance_baseline:
+        description: Optional successful Windows run ID to benchmark against this build
+        type: string
+        default: ''
 permissions:
   contents: read
+  actions: read
 jobs:
   release-build:
     runs-on: windows-2022
@@ -46,3 +52,24 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           path: dist/runtime/
+      - name: Download baseline and compare on the same Windows desktop
+        if: inputs.performance_baseline != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE_RUN: ${{ inputs.performance_baseline }}
+        run: |
+          if ($env:BASELINE_RUN -notmatch '^[0-9]+$') { throw 'Expected a numeric Windows workflow run ID.' }
+          gh run download $env:BASELINE_RUN --repo $env:GITHUB_REPOSITORY --name AquaFrame-Runtime-x64 --dir baseline
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the requested baseline.' }
+          foreach ($runtime in 'baseline', 'dist/runtime') {
+              icacls $runtime /grant '*S-1-15-2-2:(OI)(CI)(RX)'
+              if ($LASTEXITCODE -ne 0) { throw "Could not set sandbox ACLs for $runtime." }
+          }
+          ./tests/compare-performance.ps1 -Baseline baseline -Candidate dist/runtime
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: inputs.performance_baseline != ''
+        with:
+          name: AquaFrame-Performance-Comparison
+          if-no-files-found: error
+          path: aqua-performance.json

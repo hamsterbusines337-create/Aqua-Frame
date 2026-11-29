@@ -7,6 +7,8 @@
 #include "include/cef_frame.h"
 #include "include/cef_app.h"
 #include "include/cef_version.h"
+#include "include/base/cef_callback.h"
+#include "include/wrapper/cef_closure_task.h"
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -25,10 +27,10 @@ constexpr UINT close_browser_window = WM_APP + 1;
 constexpr UINT apply_settings = WM_APP + 2;
 constexpr UINT process_script_action = WM_APP + 3;
 constexpr UINT upgrade_navigation = WM_APP + 4;
-constexpr UINT navigation_timing_ready = WM_APP + 5;
 constexpr UINT confirm_site_permission = WM_APP + 6;
 constexpr UINT download_action = WM_APP + 7;
 constexpr UINT process_script_drop = WM_APP + 8;
+constexpr UINT apply_resize = WM_APP + 9;
 constexpr UINT_PTR history_timer = 1;
 constexpr UINT_PTR warm_restore_timer = 2;
 constexpr size_t library_limit = 128;
@@ -71,9 +73,9 @@ void Rounded(HDC dc, RECT area, int radius, COLORREF color) {
     RoundRect(dc, area.left, area.top, area.right, area.bottom, radius, radius);
 }
 
-void Label(HDC dc, RECT area, const std::wstring& value, COLORREF color, UINT flags) {
+void Label(HDC dc, RECT area, std::wstring_view value, COLORREF color, UINT flags) {
     SetTextColor(dc, color);
-    DrawTextW(dc, value.c_str(), static_cast<int>(value.size()), &area,
+    DrawTextW(dc, value.data(), static_cast<int>(value.size()), &area,
         flags | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
 }
 
@@ -188,7 +190,14 @@ LRESULT Window::Message(UINT msg, WPARAM w, LPARAM l) {
         }
         return 0;
     case WM_SIZE:
-        if (w != SIZE_MINIMIZED) Layout();
+        if (w != SIZE_MINIMIZED && !resize_pending_) {
+            resize_pending_ = PostMessageW(hwnd_, apply_resize, 0, 0) != FALSE;
+            if (!resize_pending_) Layout();
+        }
+        return 0;
+    case WM_EXITSIZEMOVE:
+    case apply_resize:
+        if (std::exchange(resize_pending_, false) && !exiting_ && !IsIconic(hwnd_)) Layout();
         return 0;
     case WM_GETMINMAXINFO: {
         auto* info = reinterpret_cast<MINMAXINFO*>(l);
@@ -323,9 +332,6 @@ LRESULT Window::Message(UINT msg, WPARAM w, LPARAM l) {
     case process_script_drop:
         RunDroppedScript();
         return 0;
-    case navigation_timing_ready:
-        ShowNavigationTiming(static_cast<uint64_t>(w));
-        return 0;
     case confirm_site_permission:
         ConfirmSitePermission();
         return 0;
@@ -386,24 +392,27 @@ RECT Window::TabBounds(size_t index) const {
     return TabBounds(index, client.right);
 }
 
-RECT Window::TabBounds(size_t index, long viewport_width) const {
+long Window::TabWidth(long viewport_width) const {
     const long room = std::max(1L, viewport_width - Scale(55));
-    const long width = std::clamp(room / static_cast<long>(std::max(size_t{1}, tabs_.size())),
-                                  static_cast<long>(Scale(44)), static_cast<long>(Scale(190)));
+    return std::clamp(room / static_cast<long>(std::max(size_t{1}, tabs_.size())),
+                      static_cast<long>(Scale(44)), static_cast<long>(Scale(190)));
+}
+
+RECT Window::TabBounds(size_t index, long viewport_width) const {
+    const long width = TabWidth(viewport_width);
     const long start = Scale(8) + static_cast<long>(index) * width;
     return {start, Scale(4), start + width - Scale(2), Scale(36)};
 }
 
 uint64_t Window::TabAt(POINT point) const {
-    if (fullscreen_ || point.y < 0 || point.y >= Scale(36)) return 0;
+    const auto start = Scale(8);
+    if (fullscreen_ || point.y < Scale(4) || point.y >= Scale(36) || point.x < start) return 0;
     RECT client{};
     GetClientRect(hwnd_, &client);
-    for (size_t i = 0; i < tabs_.size(); ++i) {
-        const auto bounds = TabBounds(i, client.right);
-        if (bounds.left > point.x) break;
-        if (PtInRect(&bounds, point)) return tabs_[i].id;
-    }
-    return 0;
+    const auto width = TabWidth(client.right);
+    const auto offset = point.x - start;
+    const auto index = static_cast<size_t>(offset / width);
+    return index < tabs_.size() && offset % width < width - Scale(2) ? tabs_[index].id : 0;
 }
 
 Window::Tab* Window::Find(uint64_t id) {
@@ -461,8 +470,12 @@ void Window::Paint() {
     const auto old_brush = SelectObject(dc, GetStockObject(DC_BRUSH));
     const auto old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
     if (ps.rcPaint.top < Scale(36)) {
-        for (size_t i = 0; i < tabs_.size(); ++i) {
-            const auto tab = TabBounds(i, r.right);
+        const auto width = TabWidth(r.right);
+        const auto start = Scale(8);
+        const auto first = static_cast<size_t>(std::max(0L, ps.rcPaint.left - start) / width);
+        RECT tab{start + static_cast<long>(first) * width, Scale(4),
+                 start + static_cast<long>(first + 1) * width - Scale(2), Scale(36)};
+        for (size_t i = first; i < tabs_.size(); ++i, tab.left += width, tab.right += width) {
             if (tab.left >= ps.rcPaint.right) break;
             if (tab.right <= ps.rcPaint.left) continue;
             const bool current = tabs_[i].id == selected_;
@@ -474,11 +487,14 @@ void Window::Paint() {
             RECT title = tab;
             title.left += Scale(10);
             title.right -= Scale(26);
-            auto title_text = tabs_[i].private_tab ? L"◈  " + tabs_[i].title :
-                IsSettings(tabs_[i].url) ? L"⚙  " + tabs_[i].title : tabs_[i].title;
-            if (tabs_[i].pinned) title_text.insert(0, L"◆ ");
-            else if (tabs_[i].group) title_text.insert(0, tabs_[i].group == 1 ? L"Работа · " : L"Учёба · ");
-            Label(dc, title, title_text, current ? colors.text : colors.muted, DT_END_ELLIPSIS);
+            std::wstring title_text;
+            if (tabs_[i].pinned) title_text = L"◆ ";
+            else if (tabs_[i].group) title_text = tabs_[i].group == 1 ? L"Работа · " : L"Учёба · ";
+            if (tabs_[i].private_tab) title_text += L"◈  ";
+            else if (IsSettings(tabs_[i].url)) title_text += L"⚙  ";
+            const auto label = title_text.empty() ? std::wstring_view(tabs_[i].title) :
+                std::wstring_view(title_text.append(tabs_[i].title));
+            Label(dc, title, label, current ? colors.text : colors.muted, DT_END_ELLIPSIS);
             Label(dc, {tab.right - Scale(25), tab.top, tab.right, tab.bottom}, L"×", colors.text, DT_CENTER);
         }
         const long plus = tabs_.empty() ? Scale(8) : TabBounds(tabs_.size() - 1, r.right).right;
@@ -845,58 +861,88 @@ void Window::MeasureNavigation() {
         return;
     }
     if (timing_run_) timing_run_->Cancel();
-    timing_result_.reset();
+    timing_run_ = nullptr;
     timing_tab_ = selected_;
     const auto request = ++timing_request_;
-    performance_before_ = SampleBrowserProcesses();
-    timing_run_ = new ScriptRun(browser->GetHost(), std::move(url),
-        [this, request](std::optional<NavigationTiming> result) {
-            timing_result_ = std::move(result);
-            PostMessageW(hwnd_, navigation_timing_ready, request, 0);
+    if (!timing_owner_) timing_owner_ = std::make_shared<const int>(0);
+    const std::weak_ptr<const int> owner = timing_owner_;
+    if (!CollectBrowserProcesses([this, owner, request, host = browser->GetHost(),
+                                  url = std::move(url)](ProcessSnapshot before) mutable {
+        if (!owner.expired()) BeginNavigationTiming(request, host, std::move(url), std::move(before));
+    })) {
+        MessageBoxW(hwnd_, L"Сбор показателей производительности недоступен.", L"Aqua Performance", MB_OK);
+    }
+}
+
+void Window::BeginNavigationTiming(uint64_t request, CefRefPtr<CefBrowserHost> host, std::string url,
+                                   ProcessSnapshot before) {
+    if (exiting_ || request != timing_request_ || timing_tab_ != selected_) return;
+    performance_before_ = std::move(before);
+    const std::weak_ptr<const int> owner = timing_owner_;
+    timing_run_ = new ScriptRun(host, std::move(url), MonitorRefreshRate(hwnd_),
+        [this, owner, request](std::optional<NavigationTiming> result) {
+            // Return to the UI loop before replacing the active observer or opening a dialog.
+            std::function<void()> show = [this, owner, request, result]() {
+                if (owner.expired() || exiting_ || request != timing_request_) return;
+                timing_run_ = nullptr;
+                if (timing_tab_ != selected_) return;
+                if (!result) {
+                    MessageBoxW(hwnd_, L"Данные загрузки страницы пока недоступны.", L"Aqua Performance", MB_OK);
+                    return;
+                }
+                const auto posted = CollectBrowserProcesses([this, owner, request, result](ProcessSnapshot after) {
+                    if (!owner.expired() && !exiting_ && request == timing_request_ && timing_tab_ == selected_)
+                        ShowNavigationTiming(*result, after);
+                });
+                if (!posted) ShowNavigationTiming(*result, {});
+            };
+            CefPostTask(TID_UI, base::BindOnce([](std::function<void()> task) { task(); }, std::move(show)));
         });
     timing_run_->Start();
 }
 
-void Window::ShowNavigationTiming(uint64_t request) {
-    if (exiting_ || request != timing_request_ || !timing_run_) return;
-    timing_run_->Cancel();
-    timing_run_ = nullptr;
-    if (timing_tab_ != selected_) return;
-    auto timing = std::exchange(timing_result_, std::nullopt);
-    if (!timing) {
-        MessageBoxW(hwnd_, L"Данные загрузки страницы пока недоступны.", L"Aqua Performance", MB_OK);
-        return;
-    }
+void Window::ShowNavigationTiming(const NavigationTiming& timing, const ProcessSnapshot& after) {
     wchar_t data[700]{};
     swprintf_s(data, L"DNS: %.1f мс\nСоединение: %.1f мс\nTLS: %.1f мс\n"
         L"Первый байт ответа (TTFB): %.1f мс\nЗагрузка документа: %.1f мс\n\n"
         L"При использовании кэша или готового соединения некоторые интервалы равны нулю.\n\n",
-        timing->dns, timing->connection, timing->tls, timing->first_byte, timing->document);
+        timing.dns, timing.connection, timing.tls, timing.first_byte, timing.document);
     std::wstring report = data;
-    if (const auto hz = MonitorRefreshRate(hwnd_)) {
-        swprintf_s(data, L"Частота монитора по данным Windows: %lu Гц\n", hz);
+    if (const auto hz = timing.display_hz) {
+        swprintf_s(data, L"Частота монитора по данным Windows: %u Гц\n", hz);
         report += data;
     }
-    if (timing->page_fps > 0) {
+    if (timing.page_fps > 0) {
         swprintf_s(data, L"Кадры страницы (rAF): %.1f FPS · %.2f мс на кадр\n",
-                   timing->page_fps, timing->page_frame_ms);
+                   timing.page_fps, timing.page_frame_ms);
         report += data;
         swprintf_s(data, L"Длительность замера: %.1f с · Интервалов: %d\n"
-            L"P95: %.2f мс · P99: %.2f мс\nИнтервалы дольше бюджета 120 FPS (+0,5 мс): %.1f%%\n",
-            timing->sample_ms / 1000.0, timing->intervals, timing->p95_frame_ms, timing->p99_frame_ms,
-            timing->over_120_percent);
+            L"P95: %.2f мс · P99: %.2f мс\nИнтервалы дольше бюджета 144 FPS (+0,5 мс): %.1f%%\n",
+            timing.sample_ms / 1000.0, timing.intervals, timing.p95_frame_ms, timing.p99_frame_ms,
+            timing.over_144_percent);
         report += data;
-        if (timing->long_animation_frames >= 0) {
-            swprintf_s(data, L"Долгие кадры по данным Chromium (>50 мс): %d\n",
-                       timing->long_animation_frames);
+        if (timing.skipped_raf_estimate >= 0) {
+            swprintf_s(data, L"Оценка пропущенных интервалов rAF по частоте монитора: %d\n",
+                       timing.skipped_raf_estimate);
             report += data;
         }
-        if (timing->low_fps > 0) {
-            swprintf_s(data, L"1%% low страницы: %.1f FPS\n", timing->low_fps);
+        if (timing.input_samples > 0) {
+            swprintf_s(data, L"Ввод до следующей отрисовки: P95 %.0f мс (событий ≥16 мс: %d)\n",
+                       timing.input_p95_ms, timing.input_samples);
+            report += data;
+        } else {
+            report += L"Нет событий ввода, измеренных Event Timing (порог 16 мс).\n";
+        }
+        if (timing.long_animation_frames >= 0) {
+            swprintf_s(data, L"Долгие кадры по данным Chromium (>50 мс): %d\n",
+                       timing.long_animation_frames);
+            report += data;
+        }
+        if (timing.low_fps > 0) {
+            swprintf_s(data, L"1%% low страницы: %.1f FPS\n", timing.low_fps);
             report += data;
         }
     }
-    const auto after = SampleBrowserProcesses();
     const auto cpu = BrowserCpuPercent(performance_before_, after);
     uint64_t working_set = 0;
     for (const auto& process : after.processes) working_set += process.working_set;
@@ -1284,12 +1330,8 @@ void Window::RefreshScriptSettings() {
 }
 
 std::vector<Script> Window::ScriptsFor(std::string_view url) const {
-    std::vector<Script> result;
-    if (exiting_) return result;
-    for (const auto& script : scripts_.Items()) {
-        if (RunsOn(script, url)) result.push_back(script);
-    }
-    return result;
+    if (exiting_) return {};
+    return SelectScripts(scripts_.Items(), url);
 }
 
 void Window::QueueSettingsAction(uint64_t tab, SettingsAction action) {
@@ -1299,7 +1341,8 @@ void Window::QueueSettingsAction(uint64_t tab, SettingsAction action) {
 void Window::ApplyZoom(const CefRefPtr<CefBrowser>& browser, std::wstring_view url) {
     const bool local = url.starts_with(L"aqua://");
     const auto zoom = local ? 0 : std::log(preferences_.zoom / 100.0) / std::log(1.2);
-    browser->GetHost()->SetZoomLevel(zoom);
+    const auto host = browser->GetHost();
+    if (std::abs(host->GetZoomLevel() - zoom) > 0.0001) host->SetZoomLevel(zoom);
 }
 
 void Window::SaveSession() {

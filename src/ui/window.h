@@ -84,7 +84,9 @@ private:
     void ToggleBookmark();
     void ToggleFullscreen();
     void MeasureNavigation();
-    void ShowNavigationTiming(uint64_t request);
+    void BeginNavigationTiming(uint64_t request, CefRefPtr<CefBrowserHost> host, std::string url,
+                               ProcessSnapshot before);
+    void ShowNavigationTiming(const NavigationTiming& timing, const ProcessSnapshot& after);
     void RefreshDownloads();
     void RunDownloadAction(uint64_t tab);
     void ScheduleHistorySave();
@@ -96,6 +98,7 @@ private:
     void ApplyZoom(const CefRefPtr<CefBrowser>& browser, std::wstring_view url);
     RECT TabBounds(size_t index) const;
     RECT TabBounds(size_t index, long viewport_width) const;
+    long TabWidth(long viewport_width) const;
     Tab* Find(uint64_t id);
     CefRefPtr<CefBrowser> Current();
     int Scale(int value) const;
@@ -151,10 +154,11 @@ private:
     uint64_t dragged_tab_ = 0;
     POINT drag_start_{};
     bool tab_reordered_ = false;
+    bool resize_pending_ = false;
     uint64_t timing_tab_ = 0;
     uint64_t timing_request_ = 0;
     CefRefPtr<ScriptRun> timing_run_;
-    std::optional<NavigationTiming> timing_result_;
+    std::shared_ptr<const int> timing_owner_;
     ProcessSnapshot performance_before_;
     UINT font_dpi_ = 0;
     uint64_t next_id_ = 1;

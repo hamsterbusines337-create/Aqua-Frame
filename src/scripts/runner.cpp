@@ -18,8 +18,9 @@ double ReadNumber(CefRefPtr<CefDictionaryValue> values, const char* key) {
 ScriptRun::ScriptRun(CefRefPtr<CefBrowserHost> host, std::string url, std::vector<Script> scripts)
     : host_(host), url_(std::move(url)), scripts_(std::move(scripts)) {}
 
-ScriptRun::ScriptRun(CefRefPtr<CefBrowserHost> host, std::string url, TimingCallback callback)
-    : host_(host), url_(std::move(url)), timing_(std::move(callback)) {}
+ScriptRun::ScriptRun(CefRefPtr<CefBrowserHost> host, std::string url,
+                     unsigned display_hz, TimingCallback callback)
+    : host_(host), url_(std::move(url)), timing_(std::move(callback)), display_hz_(display_hz) {}
 
 void ScriptRun::Start() {
     registration_ = host_->AddDevToolsMessageObserver(this);
@@ -32,6 +33,7 @@ void ScriptRun::Cancel() {
     timing_ = nullptr;
     registration_ = nullptr;
     host_ = nullptr;
+    scripts_.clear();
 }
 
 void ScriptRun::Send(const char* method, CefRefPtr<CefDictionaryValue> parameters) {
@@ -84,23 +86,26 @@ void ScriptRun::OnDevToolsMethodResult(CefRefPtr<CefBrowser>, int message_id,
             ReadNumber(timing, "tls"), ReadNumber(timing, "firstByte"), ReadNumber(timing, "document"),
             ReadNumber(timing, "fps"), ReadNumber(timing, "frameMs"), ReadNumber(timing, "lowFps"),
             ReadNumber(timing, "sampleMs"), ReadNumber(timing, "p95FrameMs"),
-            ReadNumber(timing, "p99FrameMs"), ReadNumber(timing, "over120Percent"),
+            ReadNumber(timing, "p99FrameMs"), ReadNumber(timing, "over144Percent"),
+            ReadNumber(timing, "inputP95Ms"), timing->GetInt("inputSamples"),
+            timing->HasKey("skippedRafEstimate") ? timing->GetInt("skippedRafEstimate") : -1,
             timing->GetInt("intervals"), timing->HasKey("longAnimationFrames") ?
-                timing->GetInt("longAnimationFrames") : -1});
+                timing->GetInt("longAnimationFrames") : -1, display_hz_});
     } else {
         Finish();
     }
 }
 
 void ScriptRun::Finish(std::optional<NavigationTiming> timing) {
-    stage_ = Stage::finished;
-    if (auto callback = std::exchange(timing_, nullptr)) callback(timing);
+    auto callback = std::exchange(timing_, nullptr);
+    Cancel();
+    if (callback) callback(timing);
 }
 
 void ScriptRun::Evaluate(int context) {
     auto source = "(function(){const page=" + JsString(url_) +
         ";if (self!==top || location.href!==page) return;";
-    if (timing_) source += R"JS(
+    if (timing_) source += "const displayHz=" + std::to_string(display_hz_) + ";" R"JS(
 const entry = performance.getEntriesByType('navigation')[0];
 if (!entry || !entry.responseStart) return;
 const result = {valid:true,dns:entry.domainLookupEnd-entry.domainLookupStart,
@@ -111,6 +116,15 @@ document:entry.loadEventEnd};
 if (document.visibilityState !== 'visible') return result;
 return new Promise(resolve => {
     const deltas = [];
+    const inputDurations = [];
+    const readInput = entries => {
+        for (const entry of entries) {
+            if (entry.interactionId) inputDurations.push(entry.duration);
+        }
+    };
+    const inputObserver = PerformanceObserver.supportedEntryTypes.includes('event')
+        ? new PerformanceObserver(list => readInput(list.getEntries())) : null;
+    inputObserver?.observe({type:'event', durationThreshold:16});
     let longAnimationFrames = 0;
     const observeLongFrames = PerformanceObserver.supportedEntryTypes.includes('long-animation-frame');
     const observer = observeLongFrames ? new PerformanceObserver(list => {
@@ -129,6 +143,10 @@ return new Promise(resolve => {
             longAnimationFrames += observer.takeRecords().length;
             observer.disconnect();
         }
+        if (inputObserver) {
+            readInput(inputObserver.takeRecords());
+            inputObserver.disconnect();
+        }
         const elapsed = performance.now() - start;
         if (deltas.length < 5 || elapsed < 4900 ||
             document.visibilityState !== 'visible' || location.href !== page) {
@@ -140,9 +158,17 @@ return new Promise(resolve => {
         if (observer) result.longAnimationFrames = longAnimationFrames;
         result.frameMs = deltas.reduce((sum, delta) => sum + delta, 0) / deltas.length;
         result.fps = 1000 / result.frameMs;
-        // Allow for small timestamp and scheduler variation around 120 Hz.
-        const budget = 1000 / 120 + 0.5;
-        result.over120Percent = 100 * deltas.filter(delta => delta > budget).length / deltas.length;
+        const budget = 1000 / 144 + 0.5;
+        result.over144Percent = 100 * deltas.filter(delta => delta > budget).length / deltas.length;
+        if (displayHz > 1) {
+            result.skippedRafEstimate = deltas.reduce((sum, delta) =>
+                sum + Math.max(0, Math.round(delta * displayHz / 1000) - 1), 0);
+        }
+        result.inputSamples = inputDurations.length;
+        if (inputDurations.length) {
+            inputDurations.sort((a, b) => a - b);
+            result.inputP95Ms = inputDurations[Math.ceil(inputDurations.length * .95) - 1];
+        }
         deltas.sort((a, b) => a - b);
         result.p95FrameMs = deltas[Math.ceil(deltas.length * .95) - 1];
         result.p99FrameMs = deltas[Math.ceil(deltas.length * .99) - 1];
@@ -165,7 +191,7 @@ return new Promise(resolve => {
     for (const auto& script : scripts_) {
         // The source is serialized as data. Script syntax cannot alter the URL
         // check, which also guards against a navigation during world creation.
-        source += "if(location.href===page){try{(0,eval)(" + JsString(script.source) +
+        source += "if(location.href===page){try{(0,eval)(" + JsString(script.Source()) +
                   ");}catch(error){console.error('Aqua Scripts',error);}}";
     }
     source += "})()";

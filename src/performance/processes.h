@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace aqua {
@@ -15,6 +16,6 @@ struct ProcessSnapshot {
     std::vector<ProcessSample> processes;
     uint64_t system_cpu = 0;
 };
-ProcessSnapshot SampleBrowserProcesses();
+bool CollectBrowserProcesses(std::function<void(ProcessSnapshot)> callback);
 double BrowserCpuPercent(const ProcessSnapshot& before, const ProcessSnapshot& after);
 }
