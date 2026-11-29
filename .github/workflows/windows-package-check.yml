@@ -1,0 +1,33 @@
+name: Aqua Frame installer and portable verification
+on:
+  push:
+    branches: [codex/aqua-screenshot]
+    paths: ['.github/workflows/windows-package-check.yml', 'diagnostics/package-check.ps1']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  check:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Download candidate packages
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $deadline = [DateTime]::UtcNow.AddMinutes(8)
+          do {
+            $count = gh api repos/$env:GITHUB_REPOSITORY/actions/runs/46246821077/artifacts --jq '[.artifacts[] | select(.name == "AquaFrame-Windows-x64")] | length'
+            if ($count -eq '1') { break }
+            Start-Sleep -Seconds 10
+          } while ([DateTime]::UtcNow -lt $deadline)
+          if ($count -ne '1') { throw 'Release packages did not become available.' }
+          gh run download 46246821077 --repo $env:GITHUB_REPOSITORY --name AquaFrame-Windows-x64 --dir package
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download packages.' }
+      - name: Check hashes, install, extract and launch on disposable Windows
+        shell: pwsh
+        run: ./diagnostics/package-check.ps1
