@@ -119,6 +119,11 @@ function Confirm-Script([string]$label) {
     Start-Sleep -Seconds 2
 }
 function Drag-FromExplorer([IntPtr]$window, [string]$path) {
+    # The source file is positioned above part of Aqua Frame, so Explorer
+    # must receive the initial mouse-down even if the runner reused focus.
+    if (![AquaScriptUi]::SetWindowPos($window, [IntPtr](-2), 0, 0, 0, 0, 3)) {
+        throw 'Unable to move Aqua Frame behind Explorer.'
+    }
     $folder = Join-Path $env:RUNNER_TEMP 'AquaScriptDrop'
     New-Item -ItemType Directory -Path $folder | Out-Null
     Copy-Item -LiteralPath $path -Destination $folder
